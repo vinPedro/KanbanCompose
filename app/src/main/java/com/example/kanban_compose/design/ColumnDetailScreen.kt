@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.example.kanban_compose.data.KanbanViewModel
-import com.example.kanban_compose.model.Column
 
 @Composable
 fun ColumnDetailScreen(
