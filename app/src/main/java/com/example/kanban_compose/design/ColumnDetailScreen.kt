@@ -118,7 +118,7 @@ fun ColumnDetailScreen(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             Button(onClick = {
-                viewModel.updateColumn(column.id, name, color.toArgb())
+                viewModel.updateColumn(column.copy(name = name, color = color.toArgb()))
                 onBack()
             }) {
                 Text("Salvar")

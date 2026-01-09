@@ -1,53 +1,99 @@
 package com.example.kanban_compose.data
 
-import com.example.kanban_compose.data.dao.ColumnDao
-import com.example.kanban_compose.data.dao.TaskDao
-import com.example.kanban_compose.model.ColumnEntity
-import com.example.kanban_compose.model.TaskEntity
-import kotlinx.coroutines.flow.Flow
+import com.example.kanban_compose.model.*
+import kotlinx.coroutines.flow.*
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 
-class KanbanRepository(
-    private val columnDao: ColumnDao,
-    private val taskDao: TaskDao
+@Singleton
+class KanbanRepository @Inject constructor(
+    private val remote: KanbanRemoteDataSource
 ) {
 
-    // Flows expostos para o ViewModel
-    val columnsFlow: Flow<List<ColumnEntity>> = columnDao.getAll()
-    val tasksFlow: Flow<List<TaskEntity>> = taskDao.getAll()
+    private val columnsFlow = MutableStateFlow<List<Column>>(emptyList())
+    fun observeColumns(): StateFlow<List<Column>> = columnsFlow
 
-    // -------------------------
-    // Column operations
-    // -------------------------
-    suspend fun insertColumn(column: ColumnEntity) =
-        columnDao.insert(column)
+    suspend fun refresh() {
+        val columnsDto = remote.fetchColumns()
+        val tasksDto = remote.fetchTasks()
 
-    suspend fun updateColumn(column: ColumnEntity) =
-        columnDao.update(column)
+        val columns = columnsDto.map { col ->
+            Column(
+                id = col.id,
+                name = col.name,
+                color = col.color,
+                tasks = tasksDto
+                    .filter { it.columnId == col.id }
+                    .map {
+                        Task(
+                            id = it.id,
+                            title = it.title,
+                            description = it.description,
+                            color = it.color
+                        )
+                    }.toMutableList()
+            )
+        }
 
-    suspend fun deleteColumn(columnId: String) =
-        columnDao.deleteById(columnId)
+        columnsFlow.value = columns
+    }
 
-    // -------------------------
-    // Task operations
-    // -------------------------
+    // ---------- Columns ----------
 
-    // Insere ou atualiza (onConflict REPLACE no DAO)
-    suspend fun insertTask(task: TaskEntity) =
-        taskDao.insert(task)
+    suspend fun addColumn(name: String, color: Int) {
+        remote.createColumn(
+            ColumnDto(
+                id = UUID.randomUUID().toString(),
+                name = name,
+                color = color
+            )
+        )
+        refresh()
+    }
 
-    // Atualiza explicitamente (se o DAO tiver @Update)
-    suspend fun updateTask(task: TaskEntity) =
-        taskDao.update(task)
+    suspend fun updateColumn(column: Column) {
+        remote.updateColumn(
+            ColumnDto(id = column.id, name = column.name, color = column.color)
+        )
+        refresh()
+    }
 
-    // Deleta passando a entidade
-    suspend fun deleteTask(task: TaskEntity) =
-        taskDao.delete(task)
+    suspend fun deleteColumn(id: String) {
+        remote.deleteColumn(id)
+        refresh()
+    }
 
-    // Deleta por id (mais conveniente)
-    suspend fun deleteTaskById(taskId: String) =
-        taskDao.deleteById(taskId)
+    // ---------- Tasks ----------
 
-    // Retorna tasks de uma coluna (Flow)
-    fun getTasksByColumn(columnId: String): Flow<List<TaskEntity>> =
-        taskDao.getByColumn(columnId)
+    suspend fun addTask(columnId: String, task: Task) {
+        remote.createTask(
+            TaskDto(
+                id = task.id,
+                title = task.title,
+                description = task.description,
+                color = task.color,
+                columnId = columnId
+            )
+        )
+        refresh()
+    }
+
+    suspend fun updateTask(columnId: String, task: Task) {
+        remote.updateTask(
+            TaskDto(
+                id = task.id,
+                title = task.title,
+                description = task.description,
+                color = task.color,
+                columnId = columnId
+            )
+        )
+        refresh()
+    }
+
+    suspend fun deleteTask(id: String) {
+        remote.deleteTask(id)
+        refresh()
+    }
 }

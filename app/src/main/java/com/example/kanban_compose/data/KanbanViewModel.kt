@@ -4,158 +4,93 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kanban_compose.model.Column
 import com.example.kanban_compose.model.Task
-import com.example.kanban_compose.model.ColumnEntity
-import com.example.kanban_compose.model.TaskEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
 import javax.inject.Inject
+import com.example.kanban_compose.model.*
 
 @HiltViewModel
 class KanbanViewModel @Inject constructor(
-    private val repository: KanbanRepository,      // repository trabalha com Entities
-    private val prefs: UserPrefsDataStore
+    private val repository: KanbanRepository
 ) : ViewModel() {
 
-    // UI consome Column (modelo), não ColumnEntity
-    private val _columns = MutableStateFlow<List<Column>>(emptyList())
-    val columns: StateFlow<List<Column>> = _columns.asStateFlow()
+    val columns: StateFlow<List<Column>> =
+        repository.observeColumns()
 
     init {
-        // Combina os flows do repository (entities) e converte para models usados pela UI
         viewModelScope.launch {
-            combine(
-                repository.columnsFlow, // Flow<List<ColumnEntity>>
-                repository.tasksFlow    // Flow<List<TaskEntity>>
-            ) { colEntities, taskEntities ->
-
-                // Convert ColumnEntity + TaskEntity -> Column (com lista de Task)
-                colEntities.map { colEntity ->
-                    val tasksForColumn = taskEntities
-                        .filter { it.columnId == colEntity.id }
-                        .map { taskEntity ->
-                            Task(
-                                id = taskEntity.id,
-                                title = taskEntity.title,
-                                description = taskEntity.description,
-                                color = taskEntity.color
-                            )
-                        }.toMutableList()
-
-                    Column(
-                        id = colEntity.id,
-                        name = colEntity.name,
-                        color = colEntity.color,
-                        tasks = tasksForColumn
-                    )
-                }
-            }.collect { modelColumns ->
-                _columns.value = modelColumns
-            }
+            repository.refresh()
         }
     }
 
-    // -----------------------
-    // COLUMN OPERATIONS (persist via Entities)
-    // -----------------------
+    // ---------- Queries ----------
 
-    fun getTaskByIdState(taskId: String): Flow<Task?> =
-        columns.map { cols ->
-            cols.flatMap { it.tasks }.find { it.id == taskId }
-        }
+    fun getColumnByIdState(id: String): StateFlow<Column?> =
+        columns
+            .map { it.firstOrNull { col -> col.id == id } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun getColumnByIdState(columnId: String): Flow<Column?> =
-        columns.map { cols ->
-            cols.find { it.id == columnId }
-        }
+    fun getTaskByIdState(id: String): StateFlow<Task?> =
+        columns
+            .map { cols -> cols.flatMap { it.tasks }.firstOrNull { it.id == id } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // ---------- Columns ----------
 
     fun addColumn(name: String, color: Int) {
-        val entity = ColumnEntity(
-            id = UUID.randomUUID().toString(),
-            name = name,
-            color = color
-        )
-        viewModelScope.launch { repository.insertColumn(entity) }
+        viewModelScope.launch {
+            repository.addColumn(name, color)
+        }
     }
 
-    fun updateColumn(id: String, name: String, color: Int) {
-        // busca no state (modelo Column) apenas para validar/pegar id — não converter entity -> model
-        val currentModel = _columns.value.find { it.id == id } ?: return
-
-        val updatedEntity = ColumnEntity(
-            id = currentModel.id,
-            name = name,
-            color = color
-        )
-        viewModelScope.launch { repository.insertColumn(updatedEntity) }
+    fun updateColumn(column: Column) {
+        viewModelScope.launch {
+            repository.updateColumn(column)
+        }
     }
 
     fun removeColumn(id: String) {
-        viewModelScope.launch { repository.deleteColumn(id) }
+        viewModelScope.launch {
+            repository.deleteColumn(id)
+        }
     }
 
-    // -----------------------
-    // TASK OPERATIONS (persist via Entities)
-    // -----------------------
+    // ---------- Tasks ----------
 
     fun addTask(columnId: String, task: Task) {
-        val entity = TaskEntity(
-            id = task.id,
-            title = task.title,
-            description = task.description,
-            color = task.color,
-            columnId = columnId
-        )
-        viewModelScope.launch { repository.insertTask(entity) }
+        viewModelScope.launch {
+            repository.addTask(
+                columnId = columnId,
+                task = task.copy(id = UUID.randomUUID().toString())
+            )
+        }
     }
 
     fun updateTask(task: Task) {
-        // encontra a coluna modelo que contém a task para recuperar o columnId
-        val containingColumn = _columns.value.firstOrNull { col -> col.tasks.any { t -> t.id == task.id } }
+        val column = columns.value.firstOrNull { it.tasks.any { t -> t.id == task.id } }
             ?: return
 
-        val entity = TaskEntity(
-            id = task.id,
-            title = task.title,
-            description = task.description,
-            color = task.color,
-            columnId = containingColumn.id
-        )
-        viewModelScope.launch { repository.insertTask(entity) }
+        viewModelScope.launch {
+            repository.updateTask(column.id, task)
+        }
+    }
+
+    fun moveTask(taskId: String, toColumnId: String) {
+        val column = columns.value.firstOrNull { it.tasks.any { t -> t.id == taskId } }
+            ?: return
+
+        val task = column.tasks.first { it.id == taskId }
+
+        viewModelScope.launch {
+            repository.updateTask(toColumnId, task)
+        }
     }
 
     fun removeTask(taskId: String) {
-        viewModelScope.launch { repository.deleteTaskById(taskId) }
+        viewModelScope.launch {
+            repository.deleteTask(taskId)
+        }
     }
-
-    // -----------------------
-    // MOVE TASK (atualiza columnId da TaskEntity)
-    // -----------------------
-
-    fun moveTask(taskId: String, toColumnId: String, toPosition: Int = -1) {
-        val sourceColumn = _columns.value.firstOrNull { col -> col.tasks.any { it.id == taskId } } ?: return
-        val taskModel = sourceColumn.tasks.first { it.id == taskId }
-
-        val updatedEntity = TaskEntity(
-            id = taskModel.id,
-            title = taskModel.title,
-            description = taskModel.description,
-            color = taskModel.color,
-            columnId = toColumnId
-        )
-
-        viewModelScope.launch { repository.insertTask(updatedEntity) }
-        // Observação: a ordem (position) precisa ser tratada em memória na UI se você quiser controlar índices.
-    }
-
-    // -----------------------
-    // DATASTORE
-    // -----------------------
-
-    fun saveLastSelectedColumn(columnId: String) {
-        viewModelScope.launch { prefs.setLastColumn(columnId) }
-    }
-
-    suspend fun loadLastSelectedColumn(): String = prefs.getLastColumn()
 }

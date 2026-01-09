@@ -153,6 +153,7 @@ fun AddTaskDialog(
             }
         },
         confirmButton = {
+            val canSave = hasColumns && title.isNotBlank()
             Button(
                 onClick = {
                     onSave(
